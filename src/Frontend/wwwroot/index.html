@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Gozo — Live Order Status</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;margin:24px;max-width:920px}
+    .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+    input,button{padding:10px 12px;font-size:14px}
+    input{min-width:240px}
+    .card{border:1px solid #ddd;border-radius:12px;padding:16px;margin-top:16px}
+    .muted{color:#666}
+    #log{white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:13px;background:#fafafa;border:1px solid #eee;border-radius:12px;padding:12px;max-height:320px;overflow:auto}
+    .toast{position:fixed;right:16px;bottom:16px;background:#111;color:#fff;padding:12px 14px;border-radius:12px;opacity:0;transform:translateY(8px);transition:all .2s}
+    .toast.show{opacity:1;transform:translateY(0)}
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.0/signalr.min.js"></script>
+</head>
+<body>
+  <h1>Gozo — уведомления о статусе заказа</h1>
+  <p class="muted">Эта страница подключается к WebSocket (SignalR) и показывает push‑уведомления при смене статуса заказа.</p>
+
+  <div class="row">
+    <label>user_id:
+      <input id="userId" value="user-1" />
+    </label>
+    <button id="connectBtn">Подключиться</button>
+    <button id="permBtn">Разрешить уведомления</button>
+  </div>
+
+  <div class="card">
+    <div class="muted">Лог:</div>
+    <div id="log"></div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+<script>
+  const logEl = document.getElementById('log');
+  const toastEl = document.getElementById('toast');
+  const userIdEl = document.getElementById('userId');
+
+  function log(msg){
+    const t = new Date().toISOString();
+    logEl.textContent += `[${t}] ${msg}\n`;
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function toast(msg){
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    setTimeout(()=>toastEl.classList.remove('show'), 2500);
+  }
+
+  function pushNotify(title, body){
+    if (!('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+    new Notification(title, { body });
+  }
+
+  document.getElementById('permBtn').addEventListener('click', async ()=>{
+    if (!('Notification' in window)){
+      alert('Notification API недоступен в этом браузере');
+      return;
+    }
+    const p = await Notification.requestPermission();
+    log(`Notification permission: ${p}`);
+  });
+
+  let conn = null;
+
+  document.getElementById('connectBtn').addEventListener('click', async ()=>{
+    const userId = userIdEl.value.trim();
+    if (!userId){
+      alert('Введите user_id');
+      return;
+    }
+
+    if (conn){
+      await conn.stop();
+      conn = null;
+    }
+
+    conn = new signalR.HubConnectionBuilder()
+      .withUrl(`/orders/ws?user_id=${encodeURIComponent(userId)}`)
+      .withAutomaticReconnect()
+      .build();
+
+    conn.on('orderStatusChanged', (evt)=>{
+      const oid = evt.orderId || evt.orderID || evt.id || '';
+      const st = evt.status || evt.newStatus || '';
+      const msg = `Order ${oid}: ${st}`;
+      log('PUSH: ' + msg);
+      toast(msg);
+      pushNotify('Статус заказа обновлён', msg);
+    });
+
+    conn.onreconnecting(()=>log('reconnecting...'));
+    conn.onreconnected(()=>log('reconnected'));
+    conn.onclose(()=>log('connection closed'));
+
+    await conn.start();
+    log(`connected as user_id=${userId}`);
+  });
+</script>
+
+</body>
+</html>
